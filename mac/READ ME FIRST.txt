@@ -1,0 +1,29 @@
+JABAKE VPN — how to install
+===========================
+
+1. Drag "Jabake VPN" onto the "Applications" folder in this window.
+
+2. Open Jabake VPN from your Applications folder.
+   macOS will probably say it can't verify the app (it isn't from the App Store).
+   That's expected. To open it anyway:
+     • Open System Settings → Privacy & Security.
+     • Scroll down to the message about "Jabake VPN" and click "Open Anyway".
+     • Enter your Mac password and click "Open".
+   You only have to do this once.
+
+3. Paste your personal key when the app asks for it.
+   (It starts with vless:// — you get it from the person who runs the server.)
+
+4. Click the big power button. The first time, macOS asks for your Mac password
+   to install the on/off switch. After that it's one click.
+   Green + "Protected" means you're connected.
+
+Updates
+• Jabake VPN checks for updates by itself. When one is ready, an
+  "Update available" button appears — click it and you're done.
+
+Tips
+• Turn off any other VPN (Windscribe, NordVPN, etc.) before turning this on.
+• If it ever says "No internet yet", turn it off and on again.
+• To remove it: Jabake VPN menu → Uninstall Jabake VPN…
+• Your key is personal. Don't share it.

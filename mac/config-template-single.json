@@ -1,0 +1,114 @@
+{
+  "log": {
+    "level": "warn",
+    "timestamp": true
+  },
+  "dns": {
+    "servers": [
+      {
+        "type": "https",
+        "tag": "dns-remote",
+        "server": "1.1.1.1",
+        "detour": "primary"
+      }
+    ],
+    "final": "dns-remote",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": [
+        "172.19.0.1/30",
+        "fdfe:dcba:9876::1/126"
+      ],
+      "mtu": 1500,
+      "auto_route": true,
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "socks",
+      "tag": "primary",
+      "server": "127.0.0.1",
+      "server_port": 10808,
+      "version": "5"
+    },
+    {
+      "type": "direct",
+      "tag": "direct"
+    }
+  ],
+  "route": {
+    "rules": [
+      {
+        "action": "sniff"
+      },
+      {
+        "protocol": "dns",
+        "action": "hijack-dns"
+      },
+      {
+        "ip_cidr": [
+          "__SERVER__/32"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "process_name": [
+          "apsd",
+          "identityservicesd",
+          "imagent",
+          "IMTransferAgent",
+          "IMDPersistenceAgent",
+          "IDSRemoteURLConnectionAgent",
+          "IMRemoteURLConnectionAgent",
+          "MessagesBlastDoorService",
+          "Messages",
+          "callservicesd",
+          "rapportd",
+          "sharingd"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "domain_suffix": [
+          "push.apple.com",
+          "ess.apple.com",
+          "apple.com",
+          "icloud.com",
+          "icloud-content.com",
+          "apple-dns.net"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "ip_cidr": [
+          "17.0.0.0/8",
+          "2620:149::/32",
+          "2403:300::/32"
+        ],
+        "outbound": "direct"
+      },
+      {
+        "network": "udp",
+        "port": 443,
+        "action": "reject"
+      },
+      {
+        "ip_is_private": true,
+        "outbound": "direct"
+      }
+    ],
+    "final": "primary",
+    "auto_detect_interface": true
+  },
+  "experimental": {
+    "clash_api": {
+      "external_controller": "127.0.0.1:19090",
+      "secret": "__SECRET__"
+    }
+  }
+}

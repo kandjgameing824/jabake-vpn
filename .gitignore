@@ -1,0 +1,7 @@
+dist/
+.DS_Store
+# never commit keys
+*key*.txt
+*.key
+*.env
+*.mobileconfig

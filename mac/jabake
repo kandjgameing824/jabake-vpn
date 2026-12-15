@@ -1,0 +1,428 @@
+#!/bin/bash
+# ---------------------------------------------------------------------------
+#  Jabake VPN for macOS
+#  Engine: sing-box (TUN mode) -> VLESS + REALITY + XTLS-Vision over TCP 443
+#  Written for the macOS system bash (3.2), so keep it 3.2-compatible.
+# ---------------------------------------------------------------------------
+
+HERE="$(cd "$(dirname "$0")" && pwd)"
+RES="$(cd "$HERE/../Resources" && pwd)"
+ENGINE="$RES/sing-box"
+SETUP_SCRIPT="$RES/jabake-server-setup.sh"
+ASKPASS="$RES/askpass"
+ICON="$RES/AppIcon.icns"
+
+DATA="${JABAKE_DATA:-$HOME/Library/Application Support/Jabake VPN}"
+KEYFILE="$DATA/key.txt"
+CONF="$DATA/config.json"
+PIDFILE="$DATA/engine.pid"
+LOG="$DATA/engine.log"
+SETUPLOG="$DATA/server-setup.log"
+
+NL=$'\n'
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+export PATH="/usr/bin:/bin:/usr/sbin:/sbin:$PATH"
+mkdir -p "$DATA" && chmod 700 "$DATA"
+
+# --- UI helpers (values go through argv, so nothing needs escaping) ---------
+
+# ask MESSAGE "Btn1,Btn2,Btn3" DEFAULT  -> prints the button clicked ("" = closed)
+ask() {
+  /usr/bin/osascript - "$1" "$2" "$3" "$ICON" 2>/dev/null <<'OSA'
+on run argv
+  activate
+  set AppleScript's text item delimiters to ","
+  set btns to text items of (item 2 of argv)
+  set AppleScript's text item delimiters to ""
+  try
+    set ic to (POSIX file (item 4 of argv)) as alias
+  on error
+    set ic to note
+  end try
+  try
+    set r to display dialog (item 1 of argv) with title "Jabake VPN" buttons btns default button (item 3 of argv) with icon ic
+    return button returned of r
+  on error
+    return ""
+  end try
+end run
+OSA
+}
+
+# input MESSAGE DEFAULT HIDDEN(0|1)  -> prints text; exit status 1 if cancelled
+input() {
+  /usr/bin/osascript - "$1" "$2" "$3" "$ICON" 2>/dev/null <<'OSA'
+on run argv
+  activate
+  try
+    set ic to (POSIX file (item 4 of argv)) as alias
+  on error
+    set ic to note
+  end try
+  set r to display dialog (item 1 of argv) default answer (item 2 of argv) hidden answer ((item 3 of argv) is "1") with title "Jabake VPN" buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel" with icon ic
+  return text returned of r
+end run
+OSA
+}
+
+notify() {
+  /usr/bin/osascript - "$1" >/dev/null 2>&1 <<'OSA'
+on run argv
+  display notification (item 1 of argv) with title "Jabake VPN"
+end run
+OSA
+}
+
+# as_admin SHELL_COMMAND PROMPT  -> runs as root after the macOS password prompt
+as_admin() {
+  /usr/bin/osascript - "$1" "$2" >/dev/null 2>&1 <<'OSA'
+on run argv
+  do shell script (item 1 of argv) with prompt (item 2 of argv) with administrator privileges
+end run
+OSA
+}
+
+q() { printf "'%s'" "$(printf '%s' "$1" | sed "s/'/'\\\\''/g")"; }   # shell-quote
+
+# --- key parsing ------------------------------------------------------------
+# Sets K_UUID K_HOST K_PORT K_SNI K_PBK K_SID K_FP K_FLOW, returns 1 if invalid.
+qparam() { printf '%s' "$K_QUERY" | tr '&' '\n' | sed -n "s/^$1=//p" | head -n 1; }
+
+parse_key() {
+  local k="$1" rest hostport
+  k="${k#JABAKE_KEY=}"
+  case "$k" in vless://*) ;; *) return 1 ;; esac
+  k="${k#vless://}"
+  K_UUID="${k%%@*}"
+  rest="${k#*@}"
+  hostport="${rest%%\?*}"; hostport="${hostport%%#*}"; hostport="${hostport%/}"
+  K_PORT="${hostport##*:}"
+  K_HOST="${hostport%:*}"; K_HOST="${K_HOST#[}"; K_HOST="${K_HOST%]}"
+  case "$rest" in *\?*) K_QUERY="${rest#*\?}" ;; *) K_QUERY="" ;; esac
+  K_QUERY="${K_QUERY%%#*}"
+  K_SNI="$(qparam sni)"; K_PBK="$(qparam pbk)"; K_SID="$(qparam sid)"
+  K_FP="$(qparam fp)";   K_FLOW="$(qparam flow)"
+  [ -n "$K_FP" ] || K_FP="chrome"
+  [ -n "$K_FLOW" ] || K_FLOW="xtls-rprx-vision"
+
+  printf '%s' "$K_UUID" | grep -Eq '^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$' || return 1
+  printf '%s' "$K_PORT" | grep -Eq '^[0-9]{1,5}$' || return 1
+  printf '%s' "$K_HOST" | grep -Eq '^[A-Za-z0-9.:-]+$' || return 1
+  printf '%s' "$K_SNI"  | grep -Eq '^[A-Za-z0-9.-]+$' || return 1
+  printf '%s' "$K_PBK"  | grep -Eq '^[A-Za-z0-9_-]{40,50}$' || return 1
+  printf '%s' "$K_SID"  | grep -Eq '^[0-9a-fA-F]{0,16}$' || return 1
+  printf '%s' "$K_FP"   | grep -Eq '^[a-z0-9_]+$' || return 1
+  printf '%s' "$K_FLOW" | grep -Eq '^[a-z0-9-]+$' || return 1
+  return 0
+}
+
+save_key() {
+  ( umask 077
+    printf '%s\n' "${1#JABAKE_KEY=}" > "$KEYFILE"
+    [ -n "${2:-}" ] && printf '%s\n' "${2#JABAKE_KEY2=}" >> "$KEYFILE"
+  ) ; return 0
+}
+
+first_key() { head -n 1 "$KEYFILE" 2>/dev/null; }
+
+# --- engine config ----------------------------------------------------------
+build_config() {
+  parse_key "$(first_key)" || return 1
+  ( umask 077; cat > "$CONF" <<JSON
+{
+  "log": { "level": "warn", "timestamp": true },
+  "dns": {
+    "servers": [
+      { "type": "https", "tag": "dns-remote", "server": "1.1.1.1", "detour": "proxy" }
+    ],
+    "final": "dns-remote",
+    "strategy": "ipv4_only"
+  },
+  "inbounds": [
+    {
+      "type": "tun",
+      "tag": "tun-in",
+      "address": ["172.19.0.1/30", "fdfe:dcba:9876::1/126"],
+      "mtu": 1500,
+      "auto_route": true,
+      "strict_route": true
+    }
+  ],
+  "outbounds": [
+    {
+      "type": "vless",
+      "tag": "proxy",
+      "server": "$K_HOST",
+      "server_port": $K_PORT,
+      "uuid": "$K_UUID",
+      "flow": "$K_FLOW",
+      "tls": {
+        "enabled": true,
+        "server_name": "$K_SNI",
+        "utls": { "enabled": true, "fingerprint": "$K_FP" },
+        "reality": { "enabled": true, "public_key": "$K_PBK", "short_id": "$K_SID" }
+      }
+    },
+    { "type": "direct", "tag": "direct" }
+  ],
+  "route": {
+    "rules": [
+      { "action": "sniff" },
+      { "protocol": "dns", "action": "hijack-dns" },
+      { "ip_is_private": true, "outbound": "direct" }
+    ],
+    "final": "proxy",
+    "auto_detect_interface": true
+  }
+}
+JSON
+  )
+}
+
+# --- engine state -----------------------------------------------------------
+engine_pid() {
+  local pid
+  pid="$(cat "$PIDFILE" 2>/dev/null)"
+  case "$pid" in ''|*[!0-9]*) pid="" ;; esac
+  if [ -n "$pid" ] && ps -p "$pid" -o comm= 2>/dev/null | grep -q "sing-box"; then
+    echo "$pid"; return 0
+  fi
+  pid="$(pgrep -f "Jabake VPN/config.json" 2>/dev/null | head -n 1)"
+  [ -n "$pid" ] && { echo "$pid"; return 0; }
+  return 1
+}
+
+public_ip() { /usr/bin/curl -4 -fsS --max-time 6 https://api.ipify.org 2>/dev/null; }
+
+log_tail() { tail -n 12 "$1" 2>/dev/null | cut -c1-160; }
+
+# --- actions ----------------------------------------------------------------
+turn_on() {
+  if [ ! -s "$KEYFILE" ]; then first_run || return 1; fi
+  if ! build_config; then
+    ask "Your saved Jabake key is damaged. Set up the server again or paste the key again from Settings." "OK" "OK" >/dev/null
+    return 1
+  fi
+  local err pid ip i
+  if ! err="$("$ENGINE" check -c "$CONF" 2>&1)"; then
+    ask "Jabake VPN couldn't load its settings:${NL}${NL}${err}" "OK" "OK" >/dev/null
+    return 1
+  fi
+
+  : > "$LOG"
+  as_admin "nohup $(q "$ENGINE") run -c $(q "$CONF") < /dev/null >> $(q "$LOG") 2>&1 & echo \$! > $(q "$PIDFILE")" \
+           "Jabake VPN needs your password to turn on the VPN." || return 1
+
+  # wait for the engine, then prove traffic really exits through the server
+  for i in 1 2 3 4 5 6; do sleep 1; engine_pid >/dev/null && break; done
+  if ! pid="$(engine_pid)"; then
+    ask "Jabake VPN couldn't start:${NL}${NL}$(log_tail "$LOG")" "OK" "OK" >/dev/null
+    return 1
+  fi
+  ip=""
+  for i in 1 2 3; do
+    ip="$(public_ip)"
+    [ "$ip" = "$K_HOST" ] && break
+    sleep 2
+  done
+  if [ "$ip" = "$K_HOST" ]; then
+    notify "Connected. Your internet now goes through $K_HOST."
+  else
+    local b
+    b="$(ask "Jabake VPN is on, but the traffic check didn't pass (saw ${ip:-no reply} instead of $K_HOST).${NL}${NL}The server might be off, or this network might be blocking it. Recent log:${NL}$(log_tail "$LOG")" "Turn Off,Keep Trying" "Turn Off")"
+    [ "$b" = "Turn Off" ] && turn_off
+  fi
+}
+
+turn_off() {
+  local pid
+  if pid="$(engine_pid)"; then
+    as_admin "kill $pid; i=0; while kill -0 $pid 2>/dev/null && [ \$i -lt 10 ]; do sleep 0.5; i=\$((i+1)); done; kill -9 $pid 2>/dev/null; rm -f $(q "$PIDFILE")" \
+             "Jabake VPN needs your password to turn off the VPN." || return 1
+  fi
+  rm -f "$PIDFILE" 2>/dev/null
+  notify "Disconnected."
+}
+
+paste_key() {
+  local k
+  k="$(input "Paste your Jabake key (it starts with vless://):" "" 0)" || return 1
+  k="$(printf '%s' "$k" | tr -d '[:space:]')"
+  if ! parse_key "$k"; then
+    ask "That doesn't look like a Jabake key. It should start with vless:// and come from the server setup." "OK" "OK" >/dev/null
+    return 1
+  fi
+  save_key "$k"
+  notify "Key saved for server $K_HOST."
+}
+
+server_setup() {
+  local ip k why
+  ip="$(input "Set up your Jabake VPN server${NL}${NL}Enter the IP address of the server you rented (it's on your hosting dashboard, like 203.0.113.25):" "" 0)" || return 1
+  ip="$(printf '%s' "$ip" | tr -d '[:space:]')"
+  ip="${ip#root@}"
+  if ! printf '%s' "$ip" | grep -Eq '^[A-Za-z0-9.:-]+$'; then
+    ask "\"$ip\" isn't a valid server address." "OK" "OK" >/dev/null; return 1
+  fi
+
+  ask "Jabake VPN will now log in to $ip as root and install itself.${NL}${NL}• You'll be asked for the server's root password.${NL}• It takes about 2–4 minutes. You'll get a notification when it's done." "Cancel,Start" "Start" | grep -q "Start" || return 1
+  notify "Setting up your server… about 2–4 minutes."
+
+  /usr/bin/ssh-keygen -R "$ip" -f "$DATA/known_hosts" >/dev/null 2>&1
+  SSH_ASKPASS="$ASKPASS" SSH_ASKPASS_REQUIRE=force DISPLAY="jabake:0" JABAKE_ICON="$ICON" \
+  /usr/bin/ssh -o StrictHostKeyChecking=accept-new -o UserKnownHostsFile="$DATA/known_hosts" \
+      -o ConnectTimeout=15 -o ServerAliveInterval=15 -o ServerAliveCountMax=8 \
+      -o NumberOfPasswordPrompts=3 "root@$ip" \
+      'cat > /root/jabake-server-setup.sh && bash /root/jabake-server-setup.sh < /dev/null' \
+      < "$SETUP_SCRIPT" > "$SETUPLOG" 2>&1
+
+  k="$(sed -n 's/^JABAKE_KEY=//p' "$SETUPLOG" | tail -n 1 | tr -d '[:space:]')"
+  k2="$(sed -n 's/^JABAKE_KEY2=//p' "$SETUPLOG" | tail -n 1 | tr -d '[:space:]')"
+  if [ -n "$k" ] && parse_key "$k"; then
+    save_key "$k" "$k2"
+    notify "Your server is ready!"
+    return 0
+  fi
+
+  why="$(sed -n 's/^JABAKE_ERROR=//p' "$SETUPLOG" | tail -n 1)"
+  if [ -z "$why" ]; then
+    if   grep -qi "change your password\|password has expired\|expired password" "$SETUPLOG"; then
+      why="Your host wants you to change the root password first. Open Terminal, run:  ssh root@$ip  , set a new password, then try again."
+    elif grep -qi "permission denied" "$SETUPLOG"; then
+      why="The password was wrong (or the host only allows SSH keys)."
+    elif grep -qi "timed out\|no route\|could not resolve" "$SETUPLOG"; then
+      why="Couldn't reach $ip. Double-check the IP, and make sure the server is switched on."
+    elif grep -qi "connection refused" "$SETUPLOG"; then
+      why="The server refused the connection. It may still be booting; wait a minute and try again."
+    else
+      why="Something went wrong. Last lines of the setup log:${NL}$(log_tail "$SETUPLOG")"
+    fi
+  fi
+  ask "Server setup didn't finish.${NL}${NL}$why" "OK" "OK" >/dev/null
+  return 1
+}
+
+first_run() {
+  local b
+  b="$(ask "Welcome to Jabake VPN!${NL}${NL}Jabake VPN connects through your own server, so it needs to know which one.${NL}${NL}• Set Up My Server: if you just rented a fresh Ubuntu server.${NL}• Paste a Key: if you already have a Jabake key (vless://…)." "Quit,Paste a Key,Set Up My Server" "Set Up My Server")"
+  case "$b" in
+    "Set Up My Server") server_setup ;;
+    "Paste a Key") paste_key ;;
+    *) return 1 ;;
+  esac
+}
+
+settings() {
+  local was_on="$1" choice
+  choice="$(/usr/bin/osascript 2>/dev/null <<'OSA'
+activate
+set c to choose from list {"Set up a new server", "Paste a Jabake key", "Copy my Jabake key (for my phone)", "Show connection log", "Show server setup log"} with title "Jabake VPN" with prompt "Settings" OK button name "Choose"
+if c is false then return ""
+return item 1 of c
+OSA
+)"
+  case "$choice" in
+    "Set up a new server"|"Paste a Jabake key")
+      if [ "$choice" = "Set up a new server" ]; then server_setup || return; else paste_key || return; fi
+      if [ "$was_on" = 1 ]; then turn_off; turn_on; else
+        [ "$(ask "Turn on Jabake VPN now?" "Not Now,Turn On" "Turn On")" = "Turn On" ] && turn_on
+      fi ;;
+    "Copy my Jabake key (for my phone)")
+      if [ -s "$KEYFILE" ]; then
+        /usr/bin/pbcopy < "$KEYFILE"
+        notify "Key copied. Paste it into a VLESS/REALITY app (like sing-box or Hiddify) on your phone. Keep it private."
+      else notify "No key saved yet."; fi ;;
+    "Show connection log")   [ -f "$LOG" ] && /usr/bin/open -e "$LOG" ;;
+    "Show server setup log") [ -f "$SETUPLOG" ] && /usr/bin/open -e "$SETUPLOG" ;;
+  esac
+}
+
+# --- main -------------------------------------------------------------------
+main() {
+  local b pk
+  # A key bundled with the app (preset-key.txt) is imported on first launch.
+  if [ ! -s "$KEYFILE" ] && [ -s "$RES/preset-key.txt" ]; then
+    pk="$(head -n 1 "$RES/preset-key.txt" | tr -d '[:space:]')"
+    pk2="$(sed -n 2p "$RES/preset-key.txt" | tr -d '[:space:]')"
+    if parse_key "$pk"; then
+      save_key "$pk" "$pk2"
+      [ "$(ask "Jabake VPN is set up with your server ($K_HOST).${NL}${NL}Turn it on now?" "Not Now,Turn On" "Turn On")" = "Turn On" ] && turn_on
+      exit 0
+    fi
+  fi
+  if [ ! -s "$KEYFILE" ]; then
+    first_run || exit 0
+    [ "$(ask "You're all set. Turn on Jabake VPN now?" "Not Now,Turn On" "Turn On")" = "Turn On" ] && turn_on
+    exit 0
+  fi
+
+  parse_key "$(first_key)" >/dev/null 2>&1
+  if engine_pid >/dev/null; then
+    b="$(ask "🟢  Jabake VPN is ON${NL}${NL}Server: $K_HOST${NL}Protocol: VLESS + REALITY, TCP 443" "Settings,Keep On,Turn Off" "Turn Off")"
+    case "$b" in
+      "Turn Off") turn_off ;;
+      "Settings") settings 1 ;;
+    esac
+  else
+    b="$(ask "⚪️  Jabake VPN is OFF${NL}${NL}Server: ${K_HOST:-not set}" "Settings,Quit,Turn On" "Turn On")"
+    case "$b" in
+      "Turn On") turn_on ;;
+      "Settings") settings 0 ;;
+    esac
+  fi
+}
+
+# --- v2: native window --------------------------------------------------------
+UIBIN="$HERE/JabakeVPN-UI"
+UISRC="$RES/JabakeVPN.swift"
+BUILDLOG="$RES/build.log"
+
+# v2: unpack the Xray engine if it arrived packed inside a zip
+if [ ! -f "$RES/xray" ] && [ -f "$RES/.engine2.zip" ]; then
+  /usr/bin/unzip -oqj "$RES/.engine2.zip" "Jabake VPN.app/Contents/Resources/xray" -d "$RES" >/dev/null 2>&1 \
+    && rm -f "$RES/.engine2.zip"
+fi
+
+build_ui() {
+  # A prebuilt window (as shipped in the installer) is used as-is.
+  if [ -x "$UIBIN" ] && { [ ! -f "$UISRC" ] || [ ! "$UISRC" -nt "$UIBIN" ]; }; then return 0; fi
+  [ -f "$UISRC" ] || return 1
+  if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
+    echo "NO_COMMAND_LINE_TOOLS" > "$BUILDLOG"
+    return 1
+  fi
+  notify "Preparing the Jabake VPN window (one time, about 30 seconds)…"
+  {
+    echo "BUILD_START $(date)"
+    /usr/bin/xcrun swiftc -O -swift-version 5 -o "$UIBIN.tmp" "$UISRC" 2>&1
+    rc=$?
+    echo "BUILD_EXIT $rc"
+  } > "$BUILDLOG" 2>&1
+  if grep -q "^BUILD_EXIT 0$" "$BUILDLOG" && [ -x "$UIBIN.tmp" ]; then
+    mv -f "$UIBIN.tmp" "$UIBIN"
+    echo BUILD_OK >> "$BUILDLOG"
+    return 0
+  fi
+  rm -f "$UIBIN.tmp"
+  return 1
+}
+
+case "${JABAKE_ACTION:-}" in
+  setup-server)
+    server_setup; exit $? ;;
+  "")
+    if [ "${JABAKE_NO_MAIN:-}" != 1 ] && [ "${JABAKE_DIALOGS:-}" != 1 ]; then
+      if build_ui; then
+        JABAKE_RES="$RES" exec "$UIBIN"
+      fi
+      if grep -q NO_COMMAND_LINE_TOOLS "$BUILDLOG" 2>/dev/null; then
+        b="$(ask "Jabake VPN needs Apple's free Command Line Tools to build its window. Install them now? (Then open Jabake VPN again.)" "Cancel,Install" "Install")"
+        [ "$b" = "Install" ] && /usr/bin/xcode-select --install >/dev/null 2>&1
+      else
+        ask "Jabake VPN couldn't build its window.${NL}${NL}$(grep -iE 'error' "$BUILDLOG" 2>/dev/null | head -n 4 | cut -c1-160)" "OK" "OK" >/dev/null
+      fi
+      exit 1
+    fi ;;
+esac
+
+[ "${JABAKE_NO_MAIN:-}" = 1 ] || main

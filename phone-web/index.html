@@ -1,0 +1,211 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Jabake VPN</title>
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-title" content="Jabake VPN">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="theme-color" content="#0d161f">
+<meta name="robots" content="noindex">
+<link rel="apple-touch-icon" href="/icon-180.png">
+<link rel="icon" href="/icon-180.png">
+<link rel="manifest" href="/manifest.webmanifest">
+<style>
+  :root { --bg:#0d161f; --card:#16222e; --text:#eef3f7; --dim:#8fa1b3; --on:#29b870; --busy:#f7a826; --off:#7c8792; --line:#243443; }
+  * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+  html, body { margin:0; background:var(--bg); color:var(--text);
+    font: 16px/1.45 -apple-system, BlinkMacSystemFont, "SF Pro Text", system-ui, sans-serif; }
+  main { max-width: 440px; margin: 0 auto; padding: calc(env(safe-area-inset-top) + 18px) 20px calc(env(safe-area-inset-bottom) + 28px); }
+  header { display:flex; align-items:center; gap:12px; margin-bottom: 18px; }
+  header img { width:44px; height:44px; border-radius:11px; }
+  header h1 { font-size:20px; margin:0; letter-spacing:-.01em; }
+  header p { margin:0; color:var(--dim); font-size:13px; }
+  .hidden { display:none !important; }
+  .power { display:block; margin: 22px auto 10px; width: 188px; height: 188px; border-radius: 50%;
+    border: 0; background: var(--off); box-shadow: 0 0 0 14px color-mix(in srgb, var(--off) 22%, transparent);
+    transition: background .25s, box-shadow .25s, transform .1s; cursor:pointer; }
+  .power:active { transform: scale(.97); }
+  .power svg { width: 84px; height: 84px; display:block; margin:auto; }
+  .power.on { background: var(--on); box-shadow: 0 0 0 14px color-mix(in srgb, var(--on) 22%, transparent); }
+  .power.busy { background: var(--busy); box-shadow: 0 0 0 14px color-mix(in srgb, var(--busy) 22%, transparent); }
+  .status { text-align:center; font-size: 26px; font-weight: 650; margin: 26px 0 4px; letter-spacing:-.01em; }
+  .detail { text-align:center; color: var(--dim); font-size: 14px; min-height: 42px; margin: 0 10px; }
+  .row { display:flex; gap:10px; margin-top: 22px; }
+  button.btn { flex:1; font: inherit; font-size: 15px; font-weight: 600; color: var(--text); background: var(--card);
+    border: 1px solid var(--line); border-radius: 12px; padding: 12px 10px; cursor:pointer; }
+  button.btn.primary { background: #1d68c9; border-color: #1d68c9; }
+  button.btn:active { opacity: .8; }
+  .card { background: var(--card); border: 1px solid var(--line); border-radius: 16px; padding: 16px; margin-top: 18px; }
+  .card h2 { font-size: 16px; margin: 0 0 8px; }
+  .card ol { margin: 6px 0 0; padding-left: 20px; }
+  .card li { margin: 6px 0; }
+  .card p { margin: 6px 0; color: var(--dim); font-size: 14px; }
+  textarea { width:100%; min-height: 120px; font: 12px/1.4 ui-monospace, SFMono-Regular, Menlo, monospace;
+    color: var(--text); background: #0a1219; border: 1px solid var(--line); border-radius: 12px; padding: 10px; }
+  a { color: #6fb2ff; }
+  details { margin-top: 12px; }
+  summary { cursor: pointer; font-weight: 600; }
+  .err { color: #ff8a80; font-size: 14px; min-height: 20px; margin-top: 8px; }
+  .toast { position: fixed; left: 50%; bottom: calc(env(safe-area-inset-bottom) + 24px); transform: translateX(-50%);
+    background: #2b3b4b; color: var(--text); padding: 10px 16px; border-radius: 999px; font-size: 14px; opacity: 0; transition: opacity .2s; pointer-events:none; }
+  .toast.show { opacity: 1; }
+</style>
+</head>
+<body>
+<main>
+  <header>
+    <img src="/icon-180.png" alt="">
+    <div><h1>Jabake VPN</h1><p>VLESS + REALITY · encrypted TCP</p></div>
+  </header>
+
+  <!-- First run: paste key -->
+  <section id="setup" class="hidden">
+    <div class="card">
+      <h2>Paste your Jabake key</h2>
+      <p>It starts with <b>vless://</b>. Paste both lines if you have two. Your key stays on this phone only.</p>
+      <textarea id="keyInput" autocapitalize="off" autocorrect="off" spellcheck="false" placeholder="vless://…"></textarea>
+      <div class="err" id="keyErr"></div>
+      <div class="row"><button class="btn primary" id="saveKey">Save</button></div>
+    </div>
+  </section>
+
+  <!-- Main -->
+  <section id="home" class="hidden">
+    <button class="power" id="power" aria-label="Turn Jabake VPN on or off">
+      <svg viewBox="0 0 100 100" fill="none" stroke="#fff" stroke-width="8" stroke-linecap="round">
+        <path d="M32 30 A28 28 0 1 0 68 30"/><line x1="50" y1="18" x2="50" y2="50"/>
+      </svg>
+    </button>
+    <div class="status" id="status">Checking…</div>
+    <div class="detail" id="detail"></div>
+    <div class="row">
+      <button class="btn" id="copyKey">Copy key</button>
+      <button class="btn" id="recheck">Re-check</button>
+    </div>
+
+    <details class="card" id="guide">
+      <summary>Set up this phone (one time)</summary>
+      <h2 style="margin-top:14px">1 · Install OneXray</h2>
+      <ol>
+        <li>Get <a href="https://apps.apple.com/app/onexray/id6745748773">OneXray</a> (free) from the App Store.</li>
+        <li>Tap <b>Copy key</b> above, then add it in OneXray using its add / import button.</li>
+        <li>Connect once in OneXray and tap <b>Allow</b> when iOS asks to add a VPN.</li>
+      </ol>
+      <h2 style="margin-top:14px">2 · Make the on/off switch</h2>
+      <ol>
+        <li>Open the <b>Shortcuts</b> app → tap <b>+</b>.</li>
+        <li>Tap <b>Add Action</b>, search <b>VPN</b>, and choose <b>Set VPN</b>.</li>
+        <li>Set it to <b>Toggle</b> and pick <b>OneXray</b>'s VPN.</li>
+        <li>Name the shortcut exactly <b>Jabake VPN</b> and tap Done.</li>
+      </ol>
+      <p>Now the big button here runs that shortcut to switch the VPN on and off.</p>
+      <h2 style="margin-top:14px">3 · Put this on your Home Screen</h2>
+      <ol>
+        <li>Open this page in <b>Safari</b>.</li>
+        <li>Tap <b>Share</b> → <b>Add to Home Screen</b> → <b>Add</b>.</li>
+      </ol>
+    </details>
+
+    <div class="row"><button class="btn" id="changeKey">Change key</button></div>
+  </section>
+</main>
+<div class="toast" id="toast"></div>
+
+<script>
+(() => {
+  const KEY = 'jabake.key';
+  const $ = id => document.getElementById(id);
+  let checking = false;
+
+  function store(k, v) { try { v === null ? localStorage.removeItem(k) : localStorage.setItem(k, v); } catch (e) {} }
+  function load(k) { try { return localStorage.getItem(k); } catch (e) { return null; } }
+
+  function toast(msg) {
+    const t = $('toast'); t.textContent = msg; t.classList.add('show');
+    clearTimeout(toast._t); toast._t = setTimeout(() => t.classList.remove('show'), 2200);
+  }
+
+  // Parse vless:// links; return {host, text} or null.
+  function parseKey(text) {
+    const links = (text || '').split(/\s+/).filter(s => s.startsWith('vless://'));
+    if (!links.length) return null;
+    const hosts = [];
+    for (const l of links) {
+      const m = l.match(/^vless:\/\/([0-9a-fA-F-]{36})@([A-Za-z0-9.\-]+):(\d{1,5})\?/);
+      if (!m) return null;
+      hosts.push(m[2]);
+    }
+    return { host: hosts[0], text: links.join('\n') };
+  }
+
+  function show(id) {
+    for (const s of ['setup', 'home']) $(s).classList.toggle('hidden', s !== id);
+  }
+
+  function setLook(look, title, detail) {
+    const p = $('power');
+    p.classList.toggle('on', look === 'on');
+    p.classList.toggle('busy', look === 'busy');
+    $('status').textContent = title;
+    $('detail').textContent = detail;
+  }
+
+  async function check() {
+    const k = parseKey(load(KEY));
+    if (!k) { show('setup'); return; }
+    show('home');
+    if (checking) return;
+    checking = true;
+    setLook('busy', 'Checking…', '');
+    try {
+      const ctl = new AbortController();
+      const timer = setTimeout(() => ctl.abort(), 8000);
+      const r = await fetch('https://api.ipify.org?format=json', { cache: 'no-store', signal: ctl.signal });
+      clearTimeout(timer);
+      const ip = (await r.json()).ip;
+      if (ip === k.host) setLook('on', 'Protected', 'Your internet goes through your server (' + ip + ').');
+      else setLook('off', 'Not protected', 'You’re on your normal connection (' + ip + '). Tap the button to connect.');
+    } catch (e) {
+      setLook('busy', 'No internet', 'Couldn’t reach the internet. If the VPN is on, turn it off and on again.');
+    } finally {
+      checking = false;
+    }
+  }
+
+  $('saveKey').onclick = () => {
+    const k = parseKey($('keyInput').value);
+    if (!k) { $('keyErr').textContent = 'That doesn’t look like a Jabake key (it starts with vless://).'; return; }
+    $('keyErr').textContent = '';
+    store(KEY, k.text);
+    $('keyInput').value = '';
+    $('guide').open = true;
+    check();
+  };
+
+  $('power').onclick = () => {
+    setLook('busy', 'Switching…', 'Running your “Jabake VPN” shortcut.');
+    location.href = 'shortcuts://run-shortcut?name=' + encodeURIComponent('Jabake VPN');
+    setTimeout(check, 4000);
+  };
+
+  $('copyKey').onclick = async () => {
+    const k = load(KEY);
+    try { await navigator.clipboard.writeText(k); toast('Key copied — paste it into OneXray'); }
+    catch (e) { toast('Couldn’t copy — long-press to copy instead'); }
+  };
+
+  $('recheck').onclick = check;
+
+  $('changeKey').onclick = () => {
+    if (confirm('Remove the saved key from this phone?')) { store(KEY, null); show('setup'); }
+  };
+
+  document.addEventListener('visibilitychange', () => { if (!document.hidden) setTimeout(check, 800); });
+  check();
+})();
+</script>
+</body>
+</html>

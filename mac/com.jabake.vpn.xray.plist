@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!DOCTYPE plist PUBLIC "-//Apple//DTD PLIST 1.0//EN" "http://www.apple.com/DTDs/PropertyList-1.0.dtd">
+<plist version="1.0">
+<dict>
+	<key>Label</key><string>com.jabake.vpn.xray</string>
+	<key>ProgramArguments</key><array><string>/Library/JabakeVPN/xray</string><string>run</string><string>-config</string><string>/Library/JabakeVPN/xray.json</string></array>
+	<key>RunAtLoad</key><true/>
+	<key>KeepAlive</key><dict><key>SuccessfulExit</key><false/></dict>
+	<key>ThrottleInterval</key><integer>5</integer>
+	<key>WorkingDirectory</key><string>/Library/JabakeVPN</string>
+	<key>StandardOutPath</key><string>/Library/JabakeVPN/engine.log</string>
+	<key>StandardErrorPath</key><string>/Library/JabakeVPN/engine.log</string>
+</dict>
+</plist>

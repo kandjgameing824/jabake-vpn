@@ -1,0 +1,32 @@
+#!/bin/sh
+# Jabake VPN root helper (installed to /Library/JabakeVPN, owned by root).
+# It can only start/stop the two engines with the root-owned configs next to it.
+D=/Library/JabakeVPN
+PATH=/usr/bin:/bin:/usr/sbin:/sbin
+up()     { launchctl print "system/com.jabake.vpn.$1" 2>/dev/null | grep -q "state = running"; }
+loaded() { launchctl print "system/com.jabake.vpn.$1" >/dev/null 2>&1; }
+down() {
+  if loaded "$1"; then launchctl bootout "system/com.jabake.vpn.$1" 2>/dev/null; fi
+  i=0; while loaded "$1" && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
+}
+legacy_stop() { pkill -f 'Application Support/Jabake VPN/config.json' 2>/dev/null; return 0; }
+case "$1" in
+  start)
+    if up xray && up singbox; then echo running; exit 0; fi
+    down singbox; down xray; legacy_stop
+    : > "$D/engine.log"; chmod 644 "$D/engine.log"
+    launchctl bootstrap system "$D/com.jabake.vpn.xray.plist" || { echo "Couldn't start Xray."; exit 1; }
+    sleep 1
+    launchctl bootstrap system "$D/com.jabake.vpn.singbox.plist" || { echo "Couldn't start sing-box."; down xray; exit 1; }
+    sleep 3
+    if up xray && up singbox; then echo started; exit 0; fi
+    echo "The VPN engine stopped right after starting:"; tail -n 8 "$D/engine.log"
+    down singbox; down xray; exit 1 ;;
+  stop)
+    down singbox; down xray; legacy_stop; echo stopped ;;
+  status)
+    if up xray && up singbox; then echo running
+    elif loaded xray || loaded singbox; then echo partial
+    else echo stopped; fi ;;
+  *) echo "usage: jabakectl start|stop|status" >&2; exit 2 ;;
+esac

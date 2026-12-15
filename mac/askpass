@@ -1,0 +1,18 @@
+#!/bin/bash
+# Called by ssh during "Set Up My Server" to ask for the server's password.
+export LANG=en_US.UTF-8 LC_ALL=en_US.UTF-8
+case "$1" in
+  *"(yes/no"*) echo yes; exit 0 ;;
+esac
+/usr/bin/osascript - "$1" "$JABAKE_ICON" 2>/dev/null <<'OSA'
+on run argv
+  activate
+  try
+    set ic to (POSIX file (item 2 of argv)) as alias
+  on error
+    set ic to note
+  end try
+  set r to display dialog ("Enter your server's root password:" & return & return & (item 1 of argv)) default answer "" hidden answer true with title "Jabake VPN" buttons {"Cancel", "OK"} default button "OK" cancel button "Cancel" with icon ic
+  return text returned of r
+end run
+OSA

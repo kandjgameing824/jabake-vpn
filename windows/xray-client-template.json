@@ -1,0 +1,36 @@
+{
+  "log": { "loglevel": "warning" },
+  "inbounds": [
+    { "tag": "p-in", "listen": "127.0.0.1", "port": 41808, "protocol": "socks", "settings": { "udp": true, "ip": "127.0.0.1" } },
+    { "tag": "b-in", "listen": "127.0.0.1", "port": 41809, "protocol": "socks", "settings": { "udp": true, "ip": "127.0.0.1" } }
+  ],
+  "outbounds": [
+    {
+      "tag": "primary",
+      "protocol": "vless",
+      "settings": { "address": "__SERVER__", "port": __PORT__, "id": "__UUID__", "encryption": "none", "flow": "xtls-rprx-vision" },
+      "streamSettings": {
+        "network": "raw",
+        "security": "reality",
+        "realitySettings": { "serverName": "__SNI__", "fingerprint": "chrome", "password": "__PBK__", "shortId": "__SID__" }
+      }
+    },
+    {
+      "tag": "backup",
+      "protocol": "vless",
+      "settings": { "address": "__SERVER2__", "port": __PORT2__, "id": "__UUID2__", "encryption": "none" },
+      "streamSettings": {
+        "network": "grpc",
+        "grpcSettings": { "serviceName": "__SVC__" },
+        "security": "reality",
+        "realitySettings": { "serverName": "__SNI2__", "fingerprint": "chrome", "password": "__PBK2__", "shortId": "__SID2__" }
+      }
+    }
+  ],
+  "routing": {
+    "rules": [
+      { "type": "field", "inboundTag": ["p-in"], "outboundTag": "primary" },
+      { "type": "field", "inboundTag": ["b-in"], "outboundTag": "backup" }
+    ]
+  }
+}
