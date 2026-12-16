@@ -9,7 +9,11 @@ jobs:
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v4
-      - run: ./build.sh
+      - name: Install over a broken copy, like on a friend's Mac
+        run: |
+          mkdir -p "/Applications/Jabake VPN.app/Contents/MacOS"
+          echo broken > "/Applications/Jabake VPN.app/Contents/MacOS/JabakeVPN-UI"
+          ./install.sh
       - name: Install from the DMG and open it like a friend would
         run: ./test-installer.sh
       - uses: actions/upload-artifact@v4

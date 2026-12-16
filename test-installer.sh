@@ -5,6 +5,13 @@ set -euo pipefail
 [ "${GITHUB_ACTIONS:-}" = true ] || { echo "This test only runs on GitHub."; exit 1; }
 cd "$(dirname "$0")"
 M="$(mktemp -d)"; APP="/Applications/Jabake VPN.app"
+U="$APP/Contents/MacOS/JabakeVPN-UI"
+for _ in $(seq 1 20); do pgrep -f "$U" >/dev/null && break; sleep 1; done
+sleep 3
+pgrep -f "$U" >/dev/null || { echo "FAILED: install.sh: the window never opened"; exit 1; }
+ls -d dist/replaced-*/"Jabake VPN.app" >/dev/null && echo "PASSED: install.sh replaced the broken copy and opened"
+pkill -f "$U"; sleep 2
+mv "$APP" "$M-from-install.app"
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$M" "dist/Jabake VPN Installer.dmg"
 ditto "$M/Jabake VPN.app" "$APP"
 hdiutil detach -quiet "$M"

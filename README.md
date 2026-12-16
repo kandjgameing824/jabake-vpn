@@ -1,5 +1,15 @@
 # Jabake VPN
 
+## Install on a Mac from scratch
+
+First time only, and wait for it to finish:
+
+    xcode-select --install
+
+Then:
+
+    git clone https://github.com/kandjgameing824/jabake-vpn && jabake-vpn/install.sh
+
 ## Build the Mac installer
 
 On a Mac:
