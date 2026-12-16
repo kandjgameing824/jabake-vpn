@@ -16,6 +16,9 @@ jobs:
           ./install.sh
       - name: Install from the DMG and open it like a friend would
         run: ./test-installer.sh
+      - name: Start the VPN engines from a downloaded copy
+        timeout-minutes: 5
+        run: ./test-engine.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Jabake VPN Installer
