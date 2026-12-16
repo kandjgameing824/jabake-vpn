@@ -35,10 +35,22 @@ xattr -r -w com.apple.quarantine "0081;65f00000;Safari;11111111-2222-3333-4444-5
 sudo /bin/sh "$W/install.sh"; echo "marks on installed files:"; ls -l@ "$D" | grep -A1 -E 'xray|sing|jabakectl'
 start "downloaded copy"; DL=$?
 echo "--- direct run:"; sudo "$D/xray" version 2>&1 | head -2
+python3 -c "import socket,time;s=[socket.socket(),socket.socket()];[(x.bind(('127.0.0.1',p)),x.listen()) for x,p in zip(s,(10808,10809))];time.sleep(60)" & sleep 1
+start "another VPN app on ports 10808 and 10809"; PORTS=$?
+python3 -c "import socket,time;s=socket.socket();s.bind(('127.0.0.1',41808));s.listen();time.sleep(60)" & sleep 1
+start "our own port taken (should explain)"
+case "$OUT" in *"Another VPN or proxy app"*) BUSY=0 ;; *) BUSY=1 ;; esac
+kill $! 2>/dev/null; sleep 1
+sudo sed -i '' 's/0123456789abcdef/0123456/' "$D/xray.json"
+start "damaged key forced in (should explain)"
+case "$OUT" in *"key is damaged"*) BAD=0 ;; *) BAD=1 ;; esac
+for t in "PORTS:works beside another VPN app" "BUSY:explains a busy port" "BAD:explains a damaged key"; do
+  [ "$(eval echo \$${t%%:*})" = 0 ] && echo "PASSED: ${t#*:}" || { echo "FAILED: ${t#*:}"; MORE=1; }
+done
 if [ $DL != 0 ]; then
   log show --last 1m --style compact 2>/dev/null | grep -iE 'jabake' | grep -iE 'quarantine|deny|denied|bootstrap|reject|syspolicy|error' | head -15
   sudo xattr -cr "$D"; start "downloaded copy, mark removed"
 fi
 [ $CLEAN = 0 ] && echo "PASSED: engines start from a clean copy" || echo "FAILED: engines don't start from a clean copy"
 [ $DL = 0 ] && echo "PASSED: engines start from a downloaded copy" || echo "FAILED: engines don't start from a downloaded copy"
-[ $CLEAN = 0 ] && [ $DL = 0 ]
+[ $CLEAN = 0 ] && [ $DL = 0 ] && [ -z "${MORE:-}" ]

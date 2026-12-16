@@ -44,14 +44,14 @@
       "type": "socks",
       "tag": "primary",
       "server": "127.0.0.1",
-      "server_port": 10808,
+      "server_port": 41808,
       "version": "5"
     },
     {
       "type": "socks",
       "tag": "backup",
       "server": "127.0.0.1",
-      "server_port": 10809,
+      "server_port": 41809,
       "version": "5"
     },
     {

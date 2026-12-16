@@ -16,6 +16,8 @@ jobs:
           ./install.sh
       - name: Install from the DMG and open it like a friend would
         run: ./test-installer.sh
+      - name: Read keys the way people paste them
+        run: ./test-keys.sh
       - name: Start the VPN engines from a downloaded copy
         timeout-minutes: 5
         run: ./test-engine.sh

@@ -24,7 +24,7 @@ let installedFile = dataDir + "/installed.sha256"
 let helperDir = "/Library/JabakeVPN"
 let helperCtl = helperDir + "/jabakectl"
 let engineLog = helperDir + "/engine.log"
-let helperVersion = "2.0"
+let helperVersion = "2.1"
 let updateFeed = "https://jabake-vpn.vercel.app/u/f11b05b886a8b7e2b931ddb8"
 let updatePublicKey = "pchyIRL48k3qKxaFfTIWavktXCaoq7czR4GZJfvv2ZY="
 let contentsDir = (resDir as NSString).deletingLastPathComponent
@@ -106,22 +106,42 @@ func parseRoute(_ raw: String) -> Route? {
           matches(r.host, "^[A-Za-z0-9.:-]+$"),
           r.port >= 1 && r.port <= 65535,
           matches(r.sni, "^[A-Za-z0-9.-]+$"),
-          matches(r.pbk, "^[A-Za-z0-9_-]{40,50}$"),
-          matches(r.sid, "^[0-9a-fA-F]{0,16}$"),
+          matches(r.pbk, "^[A-Za-z0-9_-]{43}$"),
+          matches(r.sid, "^([0-9a-fA-F]{2}){1,8}$"),
+          q["type"] != nil  // comes after sid, so a key without it was cut short,
           matches(r.type, "^(tcp|raw|grpc)$"),
           matches(r.service, "^[A-Za-z0-9_.-]*$") else { return nil }
     if r.type == "grpc" && r.service.isEmpty { return nil }
     return r
 }
 
+/// Links to try for one "vless://" piece, best first. Chat and email apps often break a
+/// long key across lines or slip in invisible characters, so put it back together first.
+func linkCandidates(_ chunk: String) -> [String] {
+    func squeeze(_ s: String) -> String { return s.components(separatedBy: .whitespacesAndNewlines).joined() }
+    func firstWord(_ s: String) -> String {
+        return s.components(separatedBy: .whitespacesAndNewlines).first(where: { !$0.isEmpty }) ?? ""
+    }
+    var out: [String] = []
+    if let hash = chunk.range(of: "#") {
+        out.append("vless://" + squeeze(String(chunk[..<hash.lowerBound])) + "#" + firstWord(String(chunk[hash.upperBound...])))
+    }
+    out.append("vless://" + firstWord(chunk))
+    return out
+}
+
 func parseKey(_ text: String) -> Key? {
-    let tokens = text.components(separatedBy: CharacterSet.whitespacesAndNewlines).filter { $0.contains("vless://") }
+    var clean = text.replacingOccurrences(of: "&amp;", with: "&")
+    clean.unicodeScalars.removeAll { (0x200B...0x200F).contains($0.value) || [0x00AD, 0x2060, 0xFEFF].contains($0.value) }
     var links: [String] = []
     var routes: [Route] = []
-    for t in tokens {
-        if let r = parseRoute(t), let start = t.range(of: "vless://") {
-            routes.append(r)
-            links.append(String(t[start.lowerBound...]))
+    for chunk in clean.components(separatedBy: "vless://").dropFirst() {
+        for link in linkCandidates(chunk) {
+            if let r = parseRoute(link) {
+                routes.append(r)
+                links.append(link)
+                break
+            }
         }
     }
     guard let primary = routes.first(where: { $0.type != "grpc" }) else { return nil }
@@ -230,6 +250,7 @@ func installHelper(_ c: Configs) -> (ok: Bool, cancelled: Bool, out: String) {
     /usr/bin/install -m 644 -o root -g wheel "$R/com.jabake.vpn.singbox.plist" "$D/com.jabake.vpn.singbox.plist"
     /usr/bin/install -m 600 -o root -g wheel "$T/config.json" "$D/config.json"
     /usr/bin/install -m 600 -o root -g wheel "$T/xray.json" "$D/xray.json"
+    /usr/bin/xattr -c "$D"/* 2>/dev/null || true
     /usr/bin/touch "$D/engine.log"
     /bin/chmod 644 "$D/engine.log"
     /bin/mkdir -p /private/etc/sudoers.d
@@ -1062,7 +1083,11 @@ final class AppDelegate: NSObject, NSApplicationDelegate {
         a.window.initialFirstResponder = tv
         guard a.runModal() == .alertFirstButtonReturn else { return }
         guard let k = parseKey(tv.string) else {
-            showError("That doesn't look like a Jabake key", "A Jabake key starts with vless:// and comes from the server setup.")
+            if tv.string.contains("vless://") {
+                showError("That key is incomplete", "Part of it is missing or got changed on the way. Ask for it again, then copy all of it, from vless:// to the very end.")
+            } else {
+                showError("That doesn't look like a Jabake key", "A Jabake key starts with vless:// and comes from the person who runs your server.")
+            }
             return
         }
         saveKey(k)

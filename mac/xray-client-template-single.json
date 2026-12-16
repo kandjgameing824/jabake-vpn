@@ -6,7 +6,7 @@
     {
       "tag": "p-in",
       "listen": "127.0.0.1",
-      "port": 10808,
+      "port": 41808,
       "protocol": "socks",
       "settings": {
         "udp": true,

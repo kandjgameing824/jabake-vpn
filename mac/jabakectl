@@ -9,18 +9,34 @@ down() {
   if loaded "$1"; then launchctl bootout "system/com.jabake.vpn.$1" 2>/dev/null; fi
   i=0; while loaded "$1" && [ $i -lt 20 ]; do sleep 0.25; i=$((i+1)); done
 }
+# Loads an engine; tries twice, because macOS sometimes needs a moment after unloading it.
+load() {
+  launchctl enable "system/com.jabake.vpn.$1" 2>/dev/null
+  launchctl bootstrap system "$D/com.jabake.vpn.$1.plist" 2>/dev/null && return 0
+  sleep 2; down "$1"
+  ERR="$(launchctl bootstrap system "$D/com.jabake.vpn.$1.plist" 2>&1)"
+}
+# Says in plain words why the engines stopped, then shows the log.
+explain() {
+  if grep -q 'address already in use' "$D/engine.log"; then
+    echo "Another VPN or proxy app is in the way. Quit it, then try again."
+  elif grep -q 'failed to load config' "$D/engine.log"; then
+    echo "Your key is damaged or incomplete. Get it sent again and paste all of it."
+  else echo "The VPN engine stopped right after starting."; fi
+  echo; tail -n 8 "$D/engine.log" | cut -c1-400
+}
 legacy_stop() { pkill -f 'Application Support/Jabake VPN/config.json' 2>/dev/null; return 0; }
 case "$1" in
   start)
     if up xray && up singbox; then echo running; exit 0; fi
     down singbox; down xray; legacy_stop
     : > "$D/engine.log"; chmod 644 "$D/engine.log"
-    launchctl bootstrap system "$D/com.jabake.vpn.xray.plist" || { echo "Couldn't start Xray."; exit 1; }
+    load xray || { echo "macOS wouldn't start the VPN engine (Xray): $ERR"; exit 1; }
     sleep 1
-    launchctl bootstrap system "$D/com.jabake.vpn.singbox.plist" || { echo "Couldn't start sing-box."; down xray; exit 1; }
+    load singbox || { echo "macOS wouldn't start the VPN engine (sing-box): $ERR"; down xray; exit 1; }
     sleep 3
     if up xray && up singbox; then echo started; exit 0; fi
-    echo "The VPN engine stopped right after starting:"; tail -n 8 "$D/engine.log"
+    explain
     down singbox; down xray; exit 1 ;;
   stop)
     down singbox; down xray; legacy_stop; echo stopped ;;
