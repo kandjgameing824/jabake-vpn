@@ -375,7 +375,7 @@ main() {
 # --- v2: native window --------------------------------------------------------
 UIBIN="$HERE/JabakeVPN-UI"
 UISRC="$RES/JabakeVPN.swift"
-BUILDLOG="$RES/build.log"
+BUILDLOG="$DATA/build.log"
 
 # v2: unpack the Xray engine if it arrived packed inside a zip
 if [ ! -f "$RES/xray" ] && [ -f "$RES/.engine2.zip" ]; then
@@ -383,13 +383,29 @@ if [ ! -f "$RES/xray" ] && [ -f "$RES/.engine2.zip" ]; then
     && rm -f "$RES/.engine2.zip"
 fi
 
+# True when the ready-made window is here and can run on this Mac.
+ui_ready() {
+  local f
+  # Some ways of copying an app (cloud drives, chat apps, some zip tools) drop
+  # the permission to run. Put it back where it's missing.
+  for f in "$UIBIN" "$RES/sing-box" "$RES/xray" "$RES/jabakectl" "$RES/askpass"; do
+    if [ -f "$f" ] && [ ! -x "$f" ]; then chmod a+x "$f" 2>/dev/null; fi
+  done
+  [ -s "$UIBIN" ] && [ -x "$UIBIN" ] || return 1
+  # An Intel Mac can't run an Apple Silicon-only window.
+  if [ "$(uname -m)" = x86_64 ] && ! /usr/bin/file "$UIBIN" 2>/dev/null | grep -q x86_64; then return 1; fi
+  return 0
+}
+
+# Sets WHY to "incomplete", "tools" or "compile" when it fails.
+WHY=""
 build_ui() {
-  # A prebuilt window (as shipped in the installer) is used as-is.
-  if [ -x "$UIBIN" ] && { [ ! -f "$UISRC" ] || [ ! "$UISRC" -nt "$UIBIN" ]; }; then return 0; fi
-  [ -f "$UISRC" ] || return 1
+  if ui_ready && { [ ! -f "$UISRC" ] || [ ! "$UISRC" -nt "$UIBIN" ]; }; then return 0; fi
+  # Installed copies ship the window ready-made and have no source to build from.
+  if [ ! -f "$UISRC" ]; then WHY=incomplete; return 1; fi
   if ! /usr/bin/xcode-select -p >/dev/null 2>&1; then
-    echo "NO_COMMAND_LINE_TOOLS" > "$BUILDLOG"
-    return 1
+    ui_ready && return 0
+    WHY=tools; return 1
   fi
   notify "Preparing the Jabake VPN window (one time, about 30 seconds)…"
   {
@@ -404,6 +420,8 @@ build_ui() {
     return 0
   fi
   rm -f "$UIBIN.tmp"
+  ui_ready && return 0
+  WHY=compile
   return 1
 }
 
@@ -415,12 +433,15 @@ case "${JABAKE_ACTION:-}" in
       if build_ui; then
         JABAKE_RES="$RES" exec "$UIBIN"
       fi
-      if grep -q NO_COMMAND_LINE_TOOLS "$BUILDLOG" 2>/dev/null; then
-        b="$(ask "Jabake VPN needs Apple's free Command Line Tools to build its window. Install them now? (Then open Jabake VPN again.)" "Cancel,Install" "Install")"
-        [ "$b" = "Install" ] && /usr/bin/xcode-select --install >/dev/null 2>&1
-      else
-        ask "Jabake VPN couldn't build its window.${NL}${NL}$(grep -iE 'error' "$BUILDLOG" 2>/dev/null | head -n 4 | cut -c1-160)" "OK" "OK" >/dev/null
-      fi
+      case "$WHY" in
+        tools)
+          b="$(ask "Jabake VPN needs Apple's free Command Line Tools to build its window. Install them now? (Then open Jabake VPN again.)" "Cancel,Install" "Install")"
+          [ "$b" = "Install" ] && /usr/bin/xcode-select --install >/dev/null 2>&1 ;;
+        compile)
+          ask "Jabake VPN couldn't build its window.${NL}${NL}$(grep -iE 'error' "$BUILDLOG" 2>/dev/null | head -n 4 | cut -c1-160)" "OK" "OK" >/dev/null ;;
+        *)
+          ask "This copy of Jabake VPN is incomplete, so it can't open.${NL}${NL}Move it to the Trash. Then open \"Jabake VPN Installer.dmg\" and drag Jabake VPN into Applications. Your saved key stays on this Mac." "OK" "OK" >/dev/null ;;
+      esac
       exit 1
     fi ;;
 esac

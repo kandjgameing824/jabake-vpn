@@ -104,6 +104,14 @@ hdiutil create -quiet -volname "Jabake VPN" -srcfolder "$WORK/dmg" -fs HFS+ -for
 hdiutil verify -quiet "$WORK/new.dmg" || fail "The disk image is damaged."
 hdiutil attach -quiet -readonly -nobrowse -mountpoint "$MNT" "$WORK/new.dmg" || fail "The disk image won't open."
 MOUNTED=1
+for b in MacOS/jabake MacOS/JabakeVPN-UI Resources/sing-box Resources/xray Resources/jabakectl Resources/askpass; do
+  [ -x "$MNT/Jabake VPN.app/Contents/$b" ] || fail "$b can't run from the installer."
+done
+for b in MacOS/JabakeVPN-UI Resources/sing-box Resources/xray; do
+  for a in arm64 x86_64; do
+    lipo -archs "$MNT/Jabake VPN.app/Contents/$b" | grep -qw "$a" || fail "$b is missing its $a half."
+  done
+done
 diff -r "$NEW" "$MNT/Jabake VPN.app" >/dev/null || fail "The app inside the installer doesn't match the build."
 hdiutil detach -quiet "$MNT" || hdiutil detach -quiet -force "$MNT" || fail "Couldn't close the test copy."
 MOUNTED=0

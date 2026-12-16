@@ -10,6 +10,8 @@ jobs:
     steps:
       - uses: actions/checkout@v4
       - run: ./build.sh
+      - name: Install from the DMG and open it like a friend would
+        run: ./test-installer.sh
       - uses: actions/upload-artifact@v4
         with:
           name: Jabake VPN Installer
