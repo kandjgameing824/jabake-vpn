@@ -108,7 +108,7 @@ func parseRoute(_ raw: String) -> Route? {
           matches(r.sni, "^[A-Za-z0-9.-]+$"),
           matches(r.pbk, "^[A-Za-z0-9_-]{43}$"),
           matches(r.sid, "^([0-9a-fA-F]{2}){1,8}$"),
-          q["type"] != nil  // comes after sid, so a key without it was cut short,
+          q["type"] != nil,  // comes after sid, so a key without it was cut short
           matches(r.type, "^(tcp|raw|grpc)$"),
           matches(r.service, "^[A-Za-z0-9_.-]*$") else { return nil }
     if r.type == "grpc" && r.service.isEmpty { return nil }
