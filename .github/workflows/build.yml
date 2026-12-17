@@ -5,8 +5,9 @@ permissions:
   contents: read
 jobs:
   mac:
+    name: Installer for every Mac
     runs-on: macos-15
-    timeout-minutes: 20
+    timeout-minutes: 25
     steps:
       - uses: actions/checkout@v4
       - name: Install over a broken copy, like on a friend's Mac
@@ -14,6 +15,7 @@ jobs:
           mkdir -p "/Applications/Jabake VPN.app/Contents/MacOS"
           echo broken > "/Applications/Jabake VPN.app/Contents/MacOS/JabakeVPN-UI"
           ./install.sh
+      - run: ./build.sh
       - name: Install from the DMG and open it like a friend would
         run: ./test-installer.sh
       - name: Read keys the way people paste them
@@ -24,6 +26,26 @@ jobs:
       - uses: actions/upload-artifact@v4
         with:
           name: Jabake VPN Installer
-          path: dist/*.dmg
+          path: dist/Jabake VPN Installer.dmg
           retention-days: 14
           compression-level: 0
+  newest-tools:
+    name: install.sh with the newest Apple tools
+    runs-on: xcode-27
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v4
+      - run: |
+          # friends only have the Command Line Tools, so use those when they are here
+          if [ -d /Library/Developer/CommandLineTools/SDKs ]; then sudo xcode-select -s /Library/Developer/CommandLineTools; fi
+          echo "tools: $(xcode-select -p) SDK $(xcrun --show-sdk-version) macOS $(sw_vers -productVersion)"
+          ./install.sh
+      - name: The window opens
+        run: |
+          sleep 6
+          pgrep -fl "Jabake VPN.app/Contents/MacOS/JabakeVPN-UI"
+          echo "PASSED: newest tools: installed and opened"
+          pkill -f "Jabake VPN.app/Contents/MacOS/JabakeVPN-UI"
+      - run: ./test-keys.sh
+      - timeout-minutes: 5
+        run: ./test-engine.sh

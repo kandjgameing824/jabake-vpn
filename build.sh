@@ -1,6 +1,7 @@
 #!/bin/bash
 # Builds "dist/Jabake VPN Installer.dmg" from the source in this repo.
-# Run on a Mac:  ./build.sh
+#   ./build.sh              installer that works on Apple Silicon and Intel Macs
+#   ./build.sh --this-mac   only for the kind of Mac it runs on (install.sh uses this)
 #
 # Downloads the two engines (checked against fixed checksums), builds the app for
 # Apple Silicon and Intel, packs the installer and checks it. It never touches an
@@ -23,6 +24,13 @@ SB_X86_SHA="eae86b9b033bba50b7c44ab719e4bfac0aca05efd28483390ed3aa510f32db25"
 ROOT="$(cd "$(dirname "$0")" && pwd)"
 SRC="$ROOT/mac"
 DMG="$ROOT/dist/Jabake VPN Installer.dmg"
+ARCHS="arm64 x86_64"
+if [ "${1:-}" = --this-mac ]; then
+  # Newer Apple tools can't build the Intel half, and one Mac only needs its own.
+  # sysctl gives the real chip even when Terminal runs under Rosetta.
+  if [ "$(sysctl -n hw.optional.arm64 2>/dev/null || true)" = 1 ]; then ARCHS=arm64; else ARCHS=x86_64; fi
+  DMG="$ROOT/dist/Jabake VPN (this Mac only).dmg"
+fi
 PLISTBUDDY="${PLISTBUDDY:-/usr/libexec/PlistBuddy}"
 
 WORK="$(mktemp -d "${TMPDIR:-/tmp}/jabake-build.XXXXXX")"
@@ -53,19 +61,32 @@ xcode-select -p >/dev/null 2>&1 || fail "Apple's Command Line Tools are missing.
 FREE_MB="$(df -Pm "$WORK" | awk 'NR==2 {print $4}')"
 [ "$FREE_MB" -ge 1200 ] || fail "Only $FREE_MB MB free. Free up about 1.2 GB and run this again."
 
-step "2/4 Downloading the engines (about 90 MB)"
-fetch "$XR_URL/Xray-macos-arm64-v8a.zip" "$XR_ARM_SHA" "$WORK/xr-arm.zip"
-fetch "$XR_URL/Xray-macos-64.zip" "$XR_X86_SHA" "$WORK/xr-x86.zip"
-fetch "$SB_URL/sing-box-$SB_VER-darwin-arm64.tar.gz" "$SB_ARM_SHA" "$WORK/sb-arm.tgz"
-fetch "$SB_URL/sing-box-$SB_VER-darwin-amd64.tar.gz" "$SB_X86_SHA" "$WORK/sb-x86.tgz"
-unzip -oq "$WORK/xr-arm.zip" xray -d "$WORK/xr-arm"
-unzip -oq "$WORK/xr-x86.zip" xray -d "$WORK/xr-x86"
-tar -xzf "$WORK/sb-arm.tgz" -C "$WORK"
-tar -xzf "$WORK/sb-x86.tgz" -C "$WORK"
+step "2/4 Downloading the engines"
+for a in $ARCHS; do
+  if [ "$a" = arm64 ]; then
+    fetch "$XR_URL/Xray-macos-arm64-v8a.zip" "$XR_ARM_SHA" "$WORK/xr-$a.zip"
+    fetch "$SB_URL/sing-box-$SB_VER-darwin-arm64.tar.gz" "$SB_ARM_SHA" "$WORK/sb-$a.tgz"
+  else
+    fetch "$XR_URL/Xray-macos-64.zip" "$XR_X86_SHA" "$WORK/xr-$a.zip"
+    fetch "$SB_URL/sing-box-$SB_VER-darwin-amd64.tar.gz" "$SB_X86_SHA" "$WORK/sb-$a.tgz"
+  fi
+  mkdir -p "$WORK/$a"
+  unzip -oq "$WORK/xr-$a.zip" xray -d "$WORK/$a"
+  tar -xzf "$WORK/sb-$a.tgz" -C "$WORK/$a" --strip-components 1
+done
 
 step "3/4 Building Jabake VPN $VERSION"
-xcrun swiftc -O -swift-version 5 -target arm64-apple-macos12 -o "$WORK/ui-arm64" "$SRC/JabakeVPN.swift"
-xcrun swiftc -O -swift-version 5 -target x86_64-apple-macos12 -o "$WORK/ui-x86_64" "$SRC/JabakeVPN.swift"
+UI=(); XR=(); SB=()
+for a in $ARCHS; do
+  if ! xcrun swiftc -O -swift-version 5 -target "$a-apple-macos12" -o "$WORK/$a/ui" "$SRC/JabakeVPN.swift" > "$WORK/swift.log" 2>&1; then
+    cat "$WORK/swift.log"
+    if [ "$a" = x86_64 ] && [ "$ARCHS" != x86_64 ]; then
+      fail "These Apple tools can't build the Intel half. To install on this Mac, run ./install.sh"
+    fi
+    fail "The app window didn't build. Copy everything above and send it to Claude."
+  fi
+  UI+=("$WORK/$a/ui"); XR+=("$WORK/$a/xray"); SB+=("$WORK/$a/sing-box")
+done
 NEW="$WORK/dmg/Jabake VPN.app"
 C="$NEW/Contents"
 mkdir -p "$C/MacOS" "$C/Resources" "$MNT"
@@ -77,10 +98,9 @@ for f in config-template.json config-template-single.json xray-client-template.j
          AppIcon.icns askpass sing-box-LICENSE.txt xray-LICENSE.txt; do
   cp "$SRC/$f" "$C/Resources/$f"
 done
-lipo -create "$WORK/ui-arm64" "$WORK/ui-x86_64" -output "$C/MacOS/JabakeVPN-UI"
-lipo -create "$WORK/xr-arm/xray" "$WORK/xr-x86/xray" -output "$C/Resources/xray"
-lipo -create "$WORK/sing-box-$SB_VER-darwin-arm64/sing-box" "$WORK/sing-box-$SB_VER-darwin-amd64/sing-box" \
-     -output "$C/Resources/sing-box"
+lipo -create "${UI[@]}" -output "$C/MacOS/JabakeVPN-UI"
+lipo -create "${XR[@]}" -output "$C/Resources/xray"
+lipo -create "${SB[@]}" -output "$C/Resources/sing-box"
 chmod 755 "$C/MacOS/jabake" "$C/MacOS/JabakeVPN-UI" "$C/Resources/askpass" "$C/Resources/sing-box" \
           "$C/Resources/xray" "$C/Resources/jabakectl" "$C/Resources/jabake-server-setup.sh"
 xattr -cr "$NEW"
@@ -108,7 +128,7 @@ for b in MacOS/jabake MacOS/JabakeVPN-UI Resources/sing-box Resources/xray Resou
   [ -x "$MNT/Jabake VPN.app/Contents/$b" ] || fail "$b can't run from the installer."
 done
 for b in MacOS/JabakeVPN-UI Resources/sing-box Resources/xray; do
-  for a in arm64 x86_64; do
+  for a in $ARCHS; do
     lipo -archs "$MNT/Jabake VPN.app/Contents/$b" | grep -qw "$a" || fail "$b is missing its $a half."
   done
 done

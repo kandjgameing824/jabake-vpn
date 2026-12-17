@@ -11,7 +11,7 @@ if pgrep -f "Jabake VPN.app/Contents/MacOS/JabakeVPN-UI" >/dev/null; then
   echo "Jabake VPN is open. Quit it, then run: \"$PWD/install.sh\""
   exit 1
 fi
-CI=1 ./build.sh
+CI=1 ./build.sh --this-mac
 P=/Applications
 if [ ! -w "$P" ] || { [ ! -d "$P/Jabake VPN.app" ] && [ -d "$HOME/Applications/Jabake VPN.app" ]; }; then
   P="$HOME/Applications"; mkdir -p "$P"
@@ -24,7 +24,7 @@ if [ -e "$APP" ]; then
   echo "Your old copy was moved to $PWD/$OLD"
 fi
 M="$(mktemp -d)"
-hdiutil attach -quiet -readonly -nobrowse -mountpoint "$M" "dist/Jabake VPN Installer.dmg"
+hdiutil attach -quiet -readonly -nobrowse -mountpoint "$M" "dist/Jabake VPN (this Mac only).dmg"
 ditto "$M/Jabake VPN.app" "$APP"
 hdiutil detach -quiet "$M" || true
 open "$APP"
